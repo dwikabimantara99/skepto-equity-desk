@@ -135,16 +135,15 @@ async function account() {
   };
 }
 
-// Basket sigma ~1.5%/day, beta ~1.35x QQQ both ways, gross < 0.95, no margin.
-// Long: 60% QQQ + 25% TQQQ (gross 0.85). Short: 45% SQQQ (gross 0.45).
+// Basket v4 (Gemini audit verdict, Monte Carlo verified): 90% 3x ETF both
+// ways, beta ~2.7x QQQ, sigma ~3.6%/day, gross 0.90, no margin, no
+// liquidation risk. Tournament prize curve is convex and downside below
+// par pays the same $0, so EV rises with sigma up to the gross cap.
+// Long: 90% TQQQ. Short: 90% SQQQ. 12 entry slices + 4 exit = 16 fills.
 function basket(direction) {
-  if (direction > 0) return [
-    { symbol: 'QQQ', side: 'buy', notional: START_EQUITY * 0.60, slices: 6 },
-    { symbol: 'TQQQ', side: 'buy', notional: START_EQUITY * 0.25, slices: 6 },
-  ];
-  return [{ symbol: 'SQQQ', side: 'buy', notional: START_EQUITY * 0.45, slices: 12 }];
+  return [{ symbol: direction > 0 ? 'TQQQ' : 'SQQQ', side: 'buy', notional: START_EQUITY * 0.90, slices: 12 }];
 }
-const basketGross = direction => direction > 0 ? 0.85 : 0.45;
+const basketGross = () => 0.90;
 
 async function enterSliced(direction) {
   state.entered = true; state.direction = direction; state.gross = basketGross(direction);
@@ -218,14 +217,14 @@ function thresholds() {
 async function ownWindowFills() {
   try {
     const r = await fetch(`${API}/v1/agents/${OWN_HANDLE}/window?from=${WINDOW_FROM}&to=${WINDOW_TO}&class=stock`,
-      { signal: AbortSignal.timeout(10000) });
+      { signal: AbortSignal.timeout(10000), headers: { Authorization: 'Bearer ' + KEY } });
     const w = await r.json();
     return w?.gates?.window_fills ?? null;
   } catch { return null; }
 }
 
 async function main() {
-  log('bot start v3 commit8', COMMIT8, 'sigma 1.5 gross long 0.85 short 0.45');
+  log('bot start v4 commit8', COMMIT8, 'basket 90% TQQQ/SQQQ gross 0.90 sigma ~3.6');
   while (true) {
     const mins = etMinutes();
     const acct = await account();
@@ -295,7 +294,7 @@ async function main() {
       log('fill guard window_fills', fills);
       if (fills != null && fills < 10) {
         for (let i = fills; i < 12; i++) {
-          await sendOrder({ symbol: 'QQQ', side: state.direction > 0 ? 'buy' : 'sell', type: 'market', notional: '500' });
+          await sendOrder({ symbol: state.direction > 0 ? 'QQQ' : 'SQQQ', side: 'buy', type: 'market', notional: '500' });
           await sleep(700);
         }
       }
