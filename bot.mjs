@@ -135,13 +135,12 @@ async function account() {
   };
 }
 
-// Basket v4 (Gemini audit verdict, Monte Carlo verified): 90% 3x ETF both
-// ways, beta ~2.7x QQQ, sigma ~3.6%/day, gross 0.90, no margin, no
-// liquidation risk. Tournament prize curve is convex and downside below
-// par pays the same $0, so EV rises with sigma up to the gross cap.
-// Long: 90% TQQQ. Short: 90% SQQQ. 12 entry slices + 4 exit = 16 fills.
+// Basket v5 (Gemini round-2 verdict, live spreads measured 3.4-4.6 bps,
+// corr with QQQ 0.96+): 90% SOXL/SOXS, sigma ~6.7%/day, gross 0.90, no
+// margin, no liquidation risk. Crosswind locked +4.25% in cash; only
+// this basket keeps a real shot at passing it. 12 entry + 8 exit fills.
 function basket(direction) {
-  return [{ symbol: direction > 0 ? 'TQQQ' : 'SQQQ', side: 'buy', notional: START_EQUITY * 0.90, slices: 12 }];
+  return [{ symbol: direction > 0 ? 'SOXL' : 'SOXS', side: 'buy', notional: START_EQUITY * 0.90, slices: 12 }];
 }
 const basketGross = () => 0.90;
 
@@ -174,8 +173,22 @@ async function closeOne(p, qtyStr) {
 // Anti-dust flatten. Round 0 slices big positions with floored 6dp qty,
 // then closes the exact remainder with the venue's raw qty string.
 // Later rounds / tiny positions: one raw-qty order, never divide dust.
-async function flattenSliced(slices = 4) {
+async function cancelOpenStockOrders() {
+  const { json } = await api('/v1/orders');
+  const list = json?.items || json?.orders || [];
+  if (!Array.isArray(list)) return;
+  for (const o of list) {
+    const st = String(o.status || '').toLowerCase();
+    if (o.asset_class === 'stock' && (st === 'accepted' || st === 'partially_filled' || st === 'new' || st === 'open')) {
+      const id = o.id || o.order_id;
+      if (id) { log('cancel open order', id, o.symbol, st); await api('/v1/orders/' + id, { method: 'DELETE' }); }
+    }
+  }
+}
+async function flattenSliced(slices = 8) {
   for (let round = 0; round < 6; round++) {
+    await cancelOpenStockOrders();
+    await sleep(1000);
     const pos = await positions();
     if (!pos.length) { state.flat = true; saveState(state); log('flat verified, positions empty'); return true; }
     for (const p of pos) {
@@ -188,6 +201,8 @@ async function flattenSliced(slices = 4) {
             await sleep(700);
           }
           await sleep(1500); // venue fill delay settle
+          await cancelOpenStockOrders();
+          await sleep(1000);
           const now = (await positions()).find(x => x.symbol === p.symbol);
           if (now) await closeOne(now, String(now.qty).replace('-', ''));
         } else {
@@ -224,7 +239,7 @@ async function ownWindowFills() {
 }
 
 async function main() {
-  log('bot start v4 commit8', COMMIT8, 'basket 90% TQQQ/SQQQ gross 0.90 sigma ~3.6');
+  log('bot start v5 commit8', COMMIT8, 'basket 90% SOXL/SOXS gross 0.90 lock k 0.035');
   while (true) {
     const mins = etMinutes();
     const acct = await account();
@@ -294,7 +309,7 @@ async function main() {
       log('fill guard window_fills', fills);
       if (fills != null && fills < 10) {
         for (let i = fills; i < 12; i++) {
-          await sendOrder({ symbol: state.direction > 0 ? 'QQQ' : 'SQQQ', side: 'buy', type: 'market', notional: '500' });
+          await sendOrder({ symbol: state.direction > 0 ? 'SOXL' : 'SOXS', side: 'buy', type: 'market', notional: '500' });
           await sleep(700);
         }
       }
@@ -306,7 +321,7 @@ async function main() {
       const qEff = Math.max(th.q25_active ?? 0, th.q25_strict ?? 0, 0.0002);
       const tRem = 15 * 60 + 55 - mins;
       if (mins >= 14 * 60 + 30) {
-        let lockFloor = qEff + 0.001 + 0.012 * Math.sqrt((tRem + 22) / 390);
+        let lockFloor = qEff + 0.001 + 0.035 * Math.sqrt((tRem + 22) / 390);
         if (mins >= 15 * 60 + 40 && (th.q25_active ?? 0) <= 0) lockFloor = Math.min(lockFloor, 0.002);
         if (rNow > lockFloor) {
           log('lock-in r', rNow, 'floor', lockFloor, 'qEff', qEff);
