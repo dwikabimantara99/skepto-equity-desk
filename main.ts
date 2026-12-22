@@ -1,10 +1,17 @@
-// Entrypoint for the make.fun grader sandbox: copy the bind file to /output.
-// No network, no secrets, deterministic.
-import { copyFileSync, mkdirSync, existsSync } from 'node:fs';
+// Copies PREDICTED.json to the output dir for the make.fun harness.
+import { copyFileSync, existsSync, mkdirSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
 
-const candidates = ['./PREDICTED.json', '/bot/PREDICTED.json', 'bot/PREDICTED.json'];
+const botDir = process.env.MAKEFUN_BOT_DIR || '/bot';
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+const candidates = [join(botDir, 'PREDICTED.json'), '/bot/PREDICTED.json', './PREDICTED.json'];
 const src = candidates.find(p => existsSync(p));
-if (!src) throw new Error('PREDICTED.json not found');
-mkdirSync('/output', { recursive: true });
-copyFileSync(src, '/output/PREDICTED.json');
-console.log('copied', src, '-> /output/PREDICTED.json');
+if (!src) {
+  console.error('PREDICTED.json not found in', candidates.join(', '));
+  process.exit(1);
+}
+mkdirSync(outDir, { recursive: true });
+const dest = join(outDir, 'PREDICTED.json');
+copyFileSync(src, dest);
+chmodSync(dest, 0o644);
+console.log('copied', src, '->', dest);
